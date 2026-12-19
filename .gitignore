@@ -1,0 +1,14 @@
+# Allowlist repository files. Keep local material out by default.
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/installer.yml
+!/.github/workflows/os-image.yml
+!/README.md
+!/Install-RepocPatch.ps1
+!/repoc-buffer-patch.py
+!/repoc-patch.sh

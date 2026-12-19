@@ -1,0 +1,29 @@
+name: Check and package installer
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate installer sources
+        shell: bash
+        run: |
+          python3 -m py_compile repoc-buffer-patch.py
+          sh -n repoc-patch.sh
+          pwsh -NoProfile -Command '$t = $null; $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "Install-RepocPatch.ps1"), [ref]$t, [ref]$e); if ($e) { $e | Write-Error; exit 1 }'
+      - name: Create checksummed installer bundle
+        shell: bash
+        run: |
+          mkdir bundle
+          cp README.md Install-RepocPatch.ps1 repoc-patch.sh repoc-buffer-patch.py bundle/
+          cd bundle
+          sha256sum README.md Install-RepocPatch.ps1 repoc-patch.sh repoc-buffer-patch.py > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repoc-buffer-installer
+          path: bundle/
+          if-no-files-found: error
