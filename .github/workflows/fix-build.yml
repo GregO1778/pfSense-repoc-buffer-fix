@@ -1,0 +1,68 @@
+name: Build repoc buffer fix
+on:
+  workflow_dispatch:
+    inputs:
+      package_url:
+        description: HTTPS URL for a trusted repoc package
+        required: true
+        type: string
+      package_sha256:
+        description: Independently verified SHA-256 of the package
+        required: true
+        type: string
+      build_id:
+        description: Exact version of the repoc package
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify package and build both binaries
+        shell: bash
+        env:
+          PACKAGE_URL: ${{ inputs.package_url }}
+          PACKAGE_SHA256: ${{ inputs.package_sha256 }}
+          BUILD_ID: ${{ inputs.build_id }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE_SHA256" =~ ^[0-9A-Fa-f]{64}$ ]]
+          [[ "$BUILD_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._,+-]{0,79}$ ]]
+          [[ "$PACKAGE_URL" == https://* ]]
+          test -n "$RUNNER_TEMP"
+          work=$(mktemp -d "$RUNNER_TEMP/repoc-fix.XXXXXXXX")
+          mkdir "$work/bin" report
+          curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
+            --max-time 120 --max-filesize 104857600 --output "$work/source.pkg" -- "$PACKAGE_URL"
+          printf '%s  %s\n' "${PACKAGE_SHA256,,}" "$work/source.pkg" | sha256sum --check
+          tar -tf "$work/source.pkg" > "$work/members"
+          for name in pfSense-repoc pfSense-repoc-static; do
+            path="usr/local/sbin/$name"
+            member=$(awk -v p="$path" '$0 == p || $0 == "/" p || $0 == "./" p { print }' "$work/members")
+            case "$member" in
+              "$path"|"/$path"|"./$path") ;;
+              *) echo "Expected one archive entry for $path" >&2; exit 1 ;;
+            esac
+            tar -xOf "$work/source.pkg" -- "$member" > "$work/bin/$name"
+          done
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install pyelftools==0.33
+          "$work/venv/bin/python" repoc-buffer-patch.py --build-id "$BUILD_ID" "$work/bin"
+          cp "$work/bin/repoc-build.manifest" report/
+          (
+            cd "$work/bin"
+            sha256sum pfSense-repoc pfSense-repoc-static \
+              pfSense-repoc.1MiB-form64K pfSense-repoc-static.1MiB-form64K
+          ) > report/SHA256SUMS
+          printf '%s  source.pkg\n' "${PACKAGE_SHA256,,}" > report/SOURCE-SHA256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repoc-fix-build-report
+          path: report/
+          if-no-files-found: error
